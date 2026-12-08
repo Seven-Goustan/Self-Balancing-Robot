@@ -1,7 +1,9 @@
 #include <stdio.h>
 
+#include <esp_err.h>
 #include <driver/i2c_master.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 //Settings for the I2C master
 static const i2c_port_num_t i2c_port = 0; // one of the 2 I2C ports selected from the esp32
@@ -9,12 +11,12 @@ static const gpio_num_t i2c_sda_pin = 21; // GPIO21 for data pin
 static const gpio_num_t i2c_scl_pin = 22; // GPIO22 for clock
 static const uint8_t i2c_glitch_ignore_cnt = 7; // how many glitches it will ignore when sending data along the master bus
 static const uint8_t mpu6050_addr = 0x68; // address of the gyro
-static const uint8_t mpu6050_scl_speed_hz = 100000; // 100kHz
-static const uint8_t sleep_time_ms = 1000; // time between each reading
+static const uint32_t mpu6050_scl_speed_hz = 100000; // 100kHz
+static const uint32_t sleep_time_ms = 1000; // time between each reading
 
-// Constants
-static const uint8_t mpu6050_reg_pwr_mgmt = 0x6B
-static const uint8_t mpu6050_reg_accel = 0x3B
+// Constants/Registers
+static const uint8_t mpu6050_reg_pwr_mgmt = 0x6B; // register for waking the mpu6050
+static const uint8_t mpu6050_reg_accel = 0x3B; // Holds the HIGH byte for the accelerometer readings
 
 void app_main(void)
 {
@@ -26,9 +28,9 @@ void app_main(void)
                                         has already been stored into the constants. To avoid repeatedly writing it down we use dev handle to make it cleaner. */
     uint8_t reg;
     uint8_t data[6]; // data from sensor is 16 bits but esp32 i2c register only handles 8 bit calculations so each 16 bit data is split.
-    uint8_t accel_x = 0;
-    uint8_t accel_y = 0;
-    uint8_t accel_z = 0;
+    int16_t accel_x = 0;
+    int16_t accel_y = 0;
+    int16_t accel_z = 0;
 
     // Set I2C bus configuration
     i2c_master_bus_config_t bus_config = {
@@ -43,21 +45,55 @@ void app_main(void)
     // Initialise the I2C bus
     esp_ret = i2c_new_master_bus(&bus_config, &i2c_bus); // final allocation of the i2c bus
     if(esp_ret != ESP_OK){
-        printf("Erro: Failed to initialise I2C bus\n");
+        printf("Error: Failed to initialise I2C bus\n");
         abort();
     } // check for any errors and exits function in case of error
 
     // Set I2C device configuration 
     i2c_device_config_t dev_config = {
-        .dev_addr_length = I2C_ADDR_BIT_7; // address length
-        .device_address  = mpu6050_addr; // device address
-        .scl_speed_hz = mpu6050_scl_speed_hz; // clock speed
+        .dev_addr_length = I2C_ADDR_BIT_7, // address length
+        .device_address  = mpu6050_addr, // device address
+        .scl_speed_hz = mpu6050_scl_speed_hz, // clock speed
     };
 
     // Initialise the mpu6050 I2C device on the bus
     esp_ret = i2c_master_bus_add_device(i2c_bus, &dev_config, &mpu6050_dev);
     if(esp_ret != ESP_OK){
-        printf("Erro: Failed to initialise I2C bus\n");
+        printf("Error: Failed to initialise I2C bus\n");
         abort();
     } // check for any errors and exits function in case of error
+
+
+    // Super Loop
+    while (1) {
+        // Delay
+        vTaskDelay(sleep_time_ms / portTICK_PERIOD_MS);
+        
+        // Wake up the mpu6050 
+        uint8_t wake_cmd[2] = {mpu6050_reg_pwr_mgmt, 0x00}; // send the data byte for waking up the mpu6050
+        esp_ret = i2c_master_transmit(mpu6050_dev, wake_cmd, sizeof(wake_cmd), -1); // writing to wake up the mpu6050
+        if (esp_ret != ESP_OK) {
+            printf("Error: Failed to initialise I2C bus\n");
+        }
+
+        reg = mpu6050_reg_accel;
+
+        // Read/Write to mpu6050
+        esp_ret = i2c_master_transmit(mpu6050_dev, &reg, sizeof(reg), -1);
+        if (esp_ret != ESP_OK) {
+            printf("Error: Failed to initialise I2C bus\n");
+        }
+
+        esp_ret = i2c_master_receive(mpu6050_dev, data, sizeof(data), -1); // reading the data from the mpu6050
+        if (esp_ret != ESP_OK) {
+            printf("Error: Failed to initialise I2C bus\n");
+        } else {
+            accel_x = (int16_t)(data[0] << 8 | data[1]);
+            accel_y = (int16_t)(data[2] << 8 | data[3]);
+            accel_z = (int16_t)(data[4] << 8 | data[5]);
+
+            printf("\rAcceleration | X: %6d | Y: %6d | Z:  %6d", accel_x, accel_y, accel_z);
+            fflush(stdout);
+        }
+    }
 }
