@@ -41,5 +41,23 @@ void app_main(void)
     };
     
     // Initialise the I2C bus
-    esp_ret = i2c_new_master_bus(&bus)
+    esp_ret = i2c_new_master_bus(&bus_config, &i2c_bus); // final allocation of the i2c bus
+    if(esp_ret != ESP_OK){
+        printf("Erro: Failed to initialise I2C bus\n");
+        abort();
+    } // check for any errors and exits function in case of error
+
+    // Set I2C device configuration 
+    i2c_device_config_t dev_config = {
+        .dev_addr_length = I2C_ADDR_BIT_7; // address length
+        .device_address  = mpu6050_addr; // device address
+        .scl_speed_hz = mpu6050_scl_speed_hz; // clock speed
+    };
+
+    // Initialise the mpu6050 I2C device on the bus
+    esp_ret = i2c_master_bus_add_device(i2c_bus, &dev_config, &mpu6050_dev);
+    if(esp_ret != ESP_OK){
+        printf("Erro: Failed to initialise I2C bus\n");
+        abort();
+    } // check for any errors and exits function in case of error
 }
